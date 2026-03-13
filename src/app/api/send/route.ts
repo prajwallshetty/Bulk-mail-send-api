@@ -6,19 +6,26 @@ export async function POST(req: Request) {
         const { emails, subject, body } = await req.json();
 
         if (!emails || !Array.isArray(emails) || emails.length === 0) {
-            return NextResponse.json({ error: "Missing or invalid emails array." }, { status: 400 });
+            return NextResponse.json(
+                { error: "Missing or invalid emails array." },
+                { status: 400 }
+            );
         }
 
         if (!subject || !body) {
-            return NextResponse.json({ error: "Subject and body are required." }, { status: 400 });
+            return NextResponse.json(
+                { error: "Subject and body are required." },
+                { status: 400 }
+            );
         }
 
-        // Check if real SMTP credentials are provided in environment variables
-        const isSmtpConfigured =
-            process.env.SMTP_HOST &&
-            process.env.SMTP_PORT &&
-            process.env.SMTP_USER &&
-            process.env.SMTP_PASS;
+        // SMTP ENV VARIABLES
+        const smtpHost = process.env.SMTP_HOST;
+        const smtpPort = process.env.SMTP_PORT;
+        const smtpUser = process.env.SMTP_USER;
+        const smtpPass = process.env.SMTP_PASS;
+
+        const isSmtpConfigured = smtpHost && smtpPort && smtpUser && smtpPass;
 
         const isOAuth2Configured =
             process.env.MAIL_USER &&
@@ -42,71 +49,69 @@ export async function POST(req: Request) {
                 },
             });
         } else if (isSmtpConfigured) {
-            // Use real SMTP server
             transporter = nodemailer.createTransport({
-                host: process.env.SMTP_HOST,
-                port: Number(process.env.SMTP_PORT),
-                secure: Number(process.env.SMTP_PORT) === 465, // true for 465, false for other ports
+                host: smtpHost,
+                port: Number(smtpPort),
+                secure: Number(smtpPort) === 465,
                 auth: {
-                    user: process.env.SMTP_USER,
-                    pass: process.env.SMTP_PASS,
+                    user: smtpUser,
+                    pass: smtpPass,
                 },
             });
         } else {
-            // Auto-fallback to testing with Ethereal if no SMTP credentials are provided
-            console.log("No SMTP credentials found in .env. Creating Ethereal testing account...");
+            console.log("No SMTP credentials found. Creating Ethereal test account...");
+
             const testAccount = await nodemailer.createTestAccount();
 
             transporter = nodemailer.createTransport({
                 host: "smtp.ethereal.email",
                 port: 587,
-                secure: false, // true for 465, false for other ports
+                secure: false,
                 auth: {
-                    user: testAccount.user, // generated ethereal user
-                    pass: testAccount.pass, // generated ethereal password
+                    user: testAccount.user,
+                    pass: testAccount.pass,
                 },
             });
 
-            console.log(`Ethereal Test Account created! User: ${testAccount.user}`);
+            console.log(`Ethereal account created: ${testAccount.user}`);
         }
 
-        // Send emails
-        let successCount = 0;
-        const infoRecords = [];
+        // FROM EMAIL
+        const fromEmail =
+            process.env.SMTP_FROM ||
+            process.env.MAIL_USER ||
+            smtpUser ||
+            "marketing@example.com";
 
-        // Send individually or BCC? For bulk marketing, usually individual to avoid showing other recipients.
-        // NodeMailer also supports list of emails in `to`, but doing it mapped is safer to bypass limits or BCC.
-        // For this example, we'll send it individually or BCC. Let's send in a loop or Promise.all (with limit).
-        // To keep it simple, we'll send a single email with BCC.
-
+        // SEND EMAIL
         const info = await transporter.sendMail({
-            from: `"Marketing Team" <${process.env.SMTP_FROM || process.env.MAIL_USER || process.env.SMTP_USER || "marketing@example.com"}>`,
-            bcc: emails.join(", "), // Send as BCC so recipients don't see each other
+            from: `"Marketing Team" <${fromEmail}>`,
+            bcc: emails.join(", "),
             subject: subject,
             html: body,
-            // text plugin can also be added here by stripping HTML
         });
-
-        infoRecords.push(info);
-        successCount = emails.length;
 
         const configured = isSmtpConfigured || isOAuth2Configured;
 
         if (!configured) {
-            console.log("Preview URL: %s", nodemailer.getTestMessageUrl(info));
+            console.log("Preview URL:", nodemailer.getTestMessageUrl(info));
         }
 
         return NextResponse.json({
             success: true,
             message: "Emails sent successfully.",
-            count: successCount,
-            previewUrl: configured ? null : nodemailer.getTestMessageUrl(info)
+            count: emails.length,
+            previewUrl: configured ? null : nodemailer.getTestMessageUrl(info),
         });
 
     } catch (error: any) {
         console.error("Error sending emails:", error);
+
         return NextResponse.json(
-            { error: "Failed to send emails. " + error.message },
+            {
+                error: "Failed to send emails",
+                details: error.message,
+            },
             { status: 500 }
         );
     }
